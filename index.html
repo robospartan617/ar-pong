@@ -48,6 +48,7 @@ dialog ol{padding-left:22px}dialog li{margin:8px 0}
     <li><strong>In VR:</strong> hold the trigger (or pinch your fingers) and a ball appears in that hand. Throw it underhand or overhand and let go at the top of the swing.</li>
     <li><strong>On your real table:</strong> choose Overlay my table, then touch three corners in order: near left, near right, far right. Nudge the outline until it sits on the edges, then choose Done.</li>
     <li><strong>With real cups:</strong> on the sign, set Cups to Real. Stand your cups on the rings and follow the arc with a real ball. When one goes in, point at that cup and hold the trigger or a pinch to mark it.</li>
+    <li><strong>Cheat mode:</strong> turn it on, then point at a cup and pinch (or click the cup) to lock it. Hold a ball still where you want to let go. The yellow dots are your swing, the teal dots are the flight, and the yellow ball shows the speed to copy. No controller is needed: the game knows you have a ball from the shape of your grip. Choose Teach my grip on the sign if it guesses wrong.</li>
     <li><strong>On a flat screen:</strong> press anywhere on the table, pull back, and let go. On a keyboard, use the arrows to aim and set power, then space.</li>
     <li>Point at the sign on your left in VR to change mode, aim help, throw strength or table height. Press the thumbstick to bring the table back in front of you.</li>
     <li>A bounce shot takes two cups. The cups re-rack at 6, 3 and 1.</li>
@@ -82,8 +83,9 @@ const OPT=[
  {k:'power',n:'VR throw strength',v:['100%','120%','140%','160%']},
  {k:'height',n:'Table height',v:['60 cm','70 cm','80 cm','90 cm']},
  {k:'cups',n:'Cups',v:['Virtual','Real']},
+ {k:'cheat',n:'Cheat mode',v:['Off','On']},
  {k:'sound',n:'Sound',v:['Off','On']}];
-const set={mode:0,level:0,help:1,coach:1,power:0,height:1,cups:0,sound:1};
+const set={mode:0,level:0,help:1,coach:1,power:0,height:1,cups:0,cheat:0,sound:1};
 let best=0;
 try{const s=JSON.parse(localStorage.getItem('cuppong')||'{}');for(const o of OPT)if(s[o.k]>=0&&s[o.k]<o.v.length)set[o.k]=s[o.k];best=s.best|0}catch(e){}
 const save=()=>{try{localStorage.setItem('cuppong',JSON.stringify({...set,best}))}catch(e){}};
@@ -109,12 +111,30 @@ const rimY=()=>H()+CH+R*.3;
 function flight(p0,v0,pts){ // free flight until the ball drops to rim height
   const p=[...p0],v=[...v0],y=rimY();
   for(let i=0;i<1500;i++){if(pts&&i%18===0)pts.push([...p]);air(p,v);if(v[1]<0&&p[1]<=y)break}
-  return p}
+  p.entry=Math.atan2(-v[1],Math.hypot(v[0],v[2]));return p}
 function solve(p,t,pitch){ // speed that lands on t at the given pitch
   const dx=t[0]-p[0],dz=t[1]-p[2],d=Math.hypot(dx,dz),c=Math.cos(pitch),s=Math.sin(pitch);
   const V=u=>[dx/d*c*u,s*u,dz/d*c*u];let a=1,b=14;
   for(let i=0;i<22;i++){const m=(a+b)/2,e=flight(p,V(m));Math.hypot(e[0]-p[0],e[2]-p[2])<d?a=m:b=m}
   return V((a+b)/2)}
+/* cheat mode: a locked cup and the easiest throw that reaches it */
+let lock=null,plan=null;
+const locked=()=>set.cheat&&lock&&!lock.gone&&far.includes(lock)?lock:null;
+function bestPitch(p,t){ // the angle that forgives the most: widest way into the cup, least harm from a small error
+  let b=[-1,.78];const far2=e=>Math.hypot(e[0]-p[0],e[2]-p[2]);
+  for(let a=.56;a<1.12;a+=.07){const v=solve(p,t,a),e=flight(p,v),L=far2(e),h=Math.hypot(v[0],v[2]),u=len(v),up=a+.035,w=[v[0]/h*Math.cos(up)*u,Math.sin(up)*u,v[2]/h*Math.cos(up)*u];
+    const room=CT*Math.sin(e.entry)-R,miss=Math.hypot(far2(flight(p,v.map(q=>q*1.03)))-L,far2(flight(p,w))-L);if(room/miss>b[0])b=[room/miss,a]}
+  return b[1]}
+const SWING=.35;
+function makePlan(p,c){const a=bestPitch(p,[c.x,c.z]),v=solve(p,[c.x,c.z],a),pts=[];flight(p,v,pts);const u=len(v),n=v.map(q=>q/u),back=[];for(let k=.05;k<=SWING;k+=.05)back.push(p.map((q,i)=>q-n[i]*k));
+  plan={o:[...p],c,v,u,n,pts,back,a,t0:now}}
+function runner(){ // a ball that swings and flies at the true speed, over and over
+  const ts=2*SWING/plan.u,tf=(plan.pts.length-1)*18*DT,t=(now-plan.t0)%(ts+tf+.8);
+  if(t<ts){const k=SWING*(1-(t/ts)**2);return plan.o.map((q,i)=>q-plan.n[i]*k)}
+  const x=(t-ts)/(18*DT),i=Math.floor(x);if(i>=plan.pts.length-1)return plan.pts.at(-1);return plan.pts[i].map((q,k)=>q+(plan.pts[i+1][k]-q)*(x-i))}
+function pickCup(c){if(!far.includes(c))return;if(c.gone)return;lock=c;plan=null;snd('tap',3);buzz(.5,50);tell('Cup locked',session?'Hold the ball still where you will let go':'Match your arc to the teal one')}
+const planText=()=>tell('Ball ready','Throw '+plan.u.toFixed(1)+' m/s at '+Math.round(plan.a*57.3)+'°. Follow the dots');
+
 function rack(n,side){ // side -1: far cups, 1: your cups
   const rows={10:4,6:3,3:2,1:1}[n],o=[],g=CT*2+.002,q=g*.866;
   for(let r=0;r<rows;r++)for(let i=0;i<=r;i++)o.push({x:(i-r/2)*g,z:side*(TL-.205+(r-(rows-1)/2)*q),gone:0,in:0});
@@ -126,7 +146,8 @@ const alive=a=>a.filter(c=>!c.gone);
 const wait=(s,f)=>later.push({t:now+s,f});
 const tell=(a,b='')=>{msg=a;sub2=b;dirty=true;$('say').firstElementChild.textContent=b?a+'. '+b:a};
 function start(){
-  far=rack(10,-1);mine=set.mode===2?rack(10,1):[];held=null;balls=[];later=[];live=null;turn='you';left=2;hits=throws=made=streak=0;over=false;trail=[];ideal=[];
+  far=rack(10,-1);mine=set.mode===2?rack(10,1):[];held=null;balls=[];later=[];live=null;lock=plan=null;turn='you';left=2;hits=throws=made=streak=0;over=false;trail=[];ideal=[];
+  if(set.cheat&&!real())return tell('Pick a cup',session?'Point at it and pinch':'Click the cup you want to hit');
   if(real())return tell('Set up your cups','Stand one on each ring');
   tell(['Practice','Solo','Your throw'][set.mode],['Cups come back after each hit','Clear all 10 in as few throws as you can','Two balls each, first to clear the table wins'][set.mode])}
 function rerack(a,side){const n=alive(a).length;if([6,3,1].includes(n)&&a.length!==n)return rack(n,side);return a}
@@ -141,11 +162,11 @@ function launch(p,v,who){
   const b={p:[...p],v:[...v],who,age:0,slow:0,dead:0,bounced:false,cup:null};
   if(who==='you'){
     let e=flight(p,v);const c=alive(far);
-    const near=c.reduce((m,k)=>{const d=Math.hypot(k.x-e[0],k.z-e[2]);return !m||d<m.d?{d,k}:m},null);
+    const L=locked(),near=L?{k:L,d:Math.hypot(L.x-e[0],L.z-e[2])}:c.reduce((m,k)=>{const d=Math.hypot(k.x-e[0],k.z-e[2]);return !m||d<m.d?{d,k}:m},null);
     if(near){
       const pitch=clamp(Math.atan2(v[1],Math.hypot(v[0],v[2])),.35,1.15),w=solve(p,[near.k.x,near.k.z],pitch);
       b.aim=near.k;b.want=len(w);b.speed=len(v);b.land=e;
-      const k=[0,.5,.85][set.help];if(near.d<.6&&k){b.v=v.map((a,i)=>a+(w[i]-a)*k);b.land=flight(p,b.v)}
+      const k=L?.93:[0,.5,.85][set.help];if(near.d<(L?1:.6)&&k){b.v=v.map((a,i)=>a+(w[i]-a)*k);b.land=flight(p,b.v)}
       b.speed=len(b.v);ideal=[];flight(p,w,ideal)}
     trail=[];flight(p,b.v,trail);throws++;dirty=true}
   balls.push(b);if(balls.length>6)balls.shift();live=b;snd('throw');return b}
@@ -303,7 +324,7 @@ const rows=()=>page==='line'?[
   nud('Narrower','Wider',k=>resize(TW+.005*k,TL)),nud('Shorter','Longer',k=>resize(TW,TL+.005*k)),
   {a:'Touch the corners again',f:beginFit},{a:'Done',go:1,f:lockFit}]
  :[...OPT.filter(o=>!(o.k==='cups'&&!fitted)&&!(o.k==='height'&&fitted)).map(o=>({a:o.n,b:o.v[set[o.k]],k:o.k,f:()=>cycle(o)})),
-  {a:'New game',go:1,f:start},...(isAR?[{a:fitted?'Line up the table':'Overlay my real table',go:1,f:()=>fitted?openLine():beginFit()}]:[]),{a:'Leave',go:1,f:()=>session&&session.end()}];
+  ...(set.cheat&&session?[{a:'Teach my grip',go:1,f:startTeach}]:[]),{a:'New game',go:1,f:start},...(isAR?[{a:fitted?'Line up the table':'Overlay my real table',go:1,f:()=>fitted?openLine():beginFit()}]:[]),{a:'Leave',go:1,f:()=>session&&session.end()}];
 function signs(){
   let g=score.g;g.clearRect(0,0,1024,512);g.fillStyle='#3a1420';g.beginPath();g.roundRect(0,0,1024,512,40);g.fill();g.fillStyle='#fff6e6';g.beginPath();g.roundRect(18,18,988,476,28);g.fill();
   g.textAlign='center';g.textBaseline='middle';g.fillStyle='#3a1420';fit(g,msg,512,110,920,100,TF);g.fillStyle='#0e5f5e';fit(g,sub2,512,212,920,50,BF,'600');
@@ -325,11 +346,11 @@ function pick(o,d){ // ray against the sign, gives a row number
   const n=[Math.sin(MA),0,Math.cos(MA)],x=[Math.cos(MA),0,-Math.sin(MA)],k=dot(d,n);if(k>-.05)return -1;
   const t=dot(sub(MP,o),n)/k;if(t<0)return -1;const h=sub([o[0]+d[0]*t,o[1]+d[1]*t,o[2]+d[2]*t],MP),u=dot(h,x)/MW+.5,v=.5-h[1]/MH;
   if(u<0||u>1||v<0||v>1)return -1;pick.at=[MP[0]+h[0],MP[1]+h[1],MP[2]+h[2]];const w=rows(),q=Math.floor((v*1024-10)/(1004/w.length));return q>=0&&q<w.length?q+(w[q].two&&u>.5?.5:0):-1}
-function cycle(o){set[o.k]=(set[o.k]+1)%o.v.length;save();if(o.k==='mode'||o.k==='cups')start();if(o.k==='height'){trail=[];ideal=[];balls=balls.filter(b=>!b.dead)}}
+function cycle(o){set[o.k]=(set[o.k]+1)%o.v.length;save();if(o.k==='mode'||o.k==='cups'||o.k==='cheat')start();if(o.k==='height'){trail=[];ideal=[];balls=balls.filter(b=>!b.dead)}}
 function choose(i){const w=rows()[Math.floor(i)];if(!w)return;w.f(i%1>0);snd('tap',2);bar();dirty=true}
 
 /* ---------- drawing ---------- */
-let guide=[],target=null,marking=null,panel=null,tips=[],held=null,hands=[],rayHit=null;
+let guide=[],target=null,marking=null,panel=null,tips=[],showPlan=false,mineArc=[],gripDots=[],held=null,hands=[],rayHit=null;
 function draw(VP,E,room){
   gl.uniformMatrix4fv(U.VP,false,VP);gl.uniform3fv(U.E,E);
   const d=(m,M,k=0,c=W,a=1)=>{gl.bindVertexArray(m.v);gl.uniformMatrix4fv(U.M,false,M);gl.uniform1i(U.K,k);gl.uniform4f(U.T,...c,a);gl.drawArrays(gl.TRIANGLES,0,m.n)};
@@ -356,8 +377,10 @@ function draw(VP,E,room){
   for(const q of drops)d(Mball,TRS(...q.p,.006),0,SUN);
   for(const m of hands)d(Mglove,m);
   const dots=(a,c,s)=>a.forEach(p=>d(Mball,TRS(...p,s),6,c));
-  if(set.coach&&!live&&!guide.length){dots(trail,hex('#ffb000'),.0065);if(ideal.length&&!(balls.at(-1)?.cup))dots(ideal,TEAL,.006)}
+  if(set.coach&&!live&&!guide.length&&!mineArc.length){dots(trail,hex('#ffb000'),.0065);if(ideal.length&&!(balls.at(-1)?.cup))dots(ideal,TEAL,.006)}
   dots(guide,TEAL,.007);
+  if(plan&&showPlan){dots(plan.back,SUN,.006);if(session)d(Mball,TRS(...runner(),R*.8),6,SUN)}
+  if(mineArc.length)dots(mineArc,hex('#ffb000'),.0065);
   // see-through parts last
   gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
   if(room){for(const z of[-.8,0,.8])flat(.18,.004,z+.1,1.6,2,INK,.22);flat(.1,.005,-1.8,1,2,INK,.4);flat(1.3,.005,-.85,.9,2,INK,.35)}
@@ -366,6 +389,8 @@ function draw(VP,E,room){
   for(const p of[...balls.filter(b=>!b.cup).map(b=>b.p),...(held?[held]:[])]){const on=Math.abs(p[0])<TW&&Math.abs(p[2])<TL&&p[1]>h;flat(p[0],on?h+.002:.006,p[2],.07+.06*clamp(p[1]-(on?h:0),0,1),2,INK,.5)}
   if(target)flat(target.x,h+CH+.006,target.z,.15,5,SUN,1);
   if(marking)flat(marking.c.x,h+CH+.008,marking.c.z,.06+.2*clamp((now-marking.t)/.7,0,1),5,TEAL,1);
+  for(const p of gripDots)flat(p[0],p[1],p[2],.085,5,TEAL,1);
+  if(plan&&showPlan&&session)flat(...plan.o,.1,5,SUN,1);
   if(rayHit)d(Mball,TRS(...rayHit,.012),6,RED);
   gl.activeTexture(gl.TEXTURE0);gl.depthMask(true);
   gl.bindTexture(gl.TEXTURE_2D,score.t);d(Mq,fitted?TRS(0,h+1.2,-TL-.75,1.1,.55,1):TRS(0,2.05,-3,2.2,1.1,1),1);
@@ -376,11 +401,13 @@ function draw(VP,E,room){
 let pull=null,keys=null,last=0;
 const HOME=()=>[0,H()+.46,1.3];
 const shot=()=>{const q=pull||keys;if(!q)return null;const sw=pull?.006:.004,a=-q.x*.55+Math.sin(now*2.1)*sw,u=3.5+clamp(q.y,0,.45)/.45*3+Math.sin(now*2.9)*sw*3,t=.78;return[Math.sin(a)*Math.cos(t)*u,Math.sin(t)*u,-Math.cos(a)*Math.cos(t)*u]};
-const rel=e=>{const r=cv.getBoundingClientRect();return[e.clientX/r.height,e.clientY/r.height]};
+const rel=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)/r.height,(e.clientY-r.top)/r.height]};
 cv.addEventListener('pointerdown',e=>{wake();if(!ready()){return}cv.setPointerCapture(e.pointerId);const[x,y]=rel(e);pull={x0:x,y0:y,x:0,y:0};keys=null});
 cv.addEventListener('pointermove',e=>{if(!pull)return;const[x,y]=rel(e);pull.x=x-pull.x0;pull.y=y-pull.y0});
 const ballAt=()=>{const h=HOME(),q=pull||keys;return q?[h[0]+clamp(q.x,-.4,.4)*.2,h[1]-clamp(q.y,0,.45)*.12,h[2]+clamp(q.y,0,.45)*.2]:h};
-cv.addEventListener('pointerup',()=>{if(pull&&pull.y>.04&&canThrow())launch(ballAt(),shot(),'you');else if(pull)tell('Pull back further','Drag towards you, then let go');pull=null});
+cv.addEventListener('pointerup',()=>{if(pull&&pull.y>.04&&canThrow())launch(ballAt(),shot(),'you');else if(pull&&set.cheat&&clickCup(pull)){}else if(pull)tell('Pull back further','Drag towards you, then let go');pull=null});
+let flatVP=null;
+function clickCup(q){if(!flatVP)return false;const a=cv.clientWidth/cv.clientHeight;let b=null,bd=.05;for(const c of alive(far)){const p=[c.x,H()+CH*.7,c.z,1],o=[0,1,3].map(r=>p.reduce((s,v,k)=>s+flatVP[k*4+r]*v,0)),x=(o[0]/o[2]*.5+.5)*a,y=.5-o[1]/o[2]*.5,e=Math.hypot(x-q.x0,(y-q.y0)*.8);if(e<bd){bd=e;b=c}}if(b)pickCup(b);return !!b}
 cv.addEventListener('pointercancel',()=>{pull=null});
 cv.addEventListener('keydown',e=>{const s=.01,m={ArrowLeft:[s,0],ArrowRight:[-s,0],ArrowUp:[0,s],ArrowDown:[0,-s]}[e.key];
   if(m){e.preventDefault();if(!keys&&!ready())return;keys=keys||{x:0,y:.2};keys.x=clamp(keys.x+m[0],-.4,.4);keys.y=clamp(keys.y+m[1],0,.45)}
@@ -391,9 +418,10 @@ function frame(t){
   const q=Math.min(devicePixelRatio||1,2),w=Math.round(cv.clientWidth*q),h=Math.round(cv.clientHeight*q);if(!w||!h)return;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   const v=shot();held=canThrow()&&!over?ballAt():null;guide=[];target=null;
   if(v&&held){flight(held,v,guide);const e=guide.at(-1);if(set.help===2)target=alive(far).reduce((m,c)=>!m||Math.hypot(c.x-e[0],c.z-e[2])<Math.hypot(m.x-e[0],m.z-e[2])?c:m,null);guide=set.coach?guide.slice(1,Math.ceil(guide.length*[.5,.65,1][set.help])):[]}
+  const L=locked();mineArc=[];showPlan=false;gripDots=[];if(L&&held){if(!plan||plan.c!==L||len(sub(plan.o,held))>.004)makePlan(held,L);target=L;if(v){flight(held,v,mineArc);mineArc=mineArc.slice(1)}guide=plan.pts.slice(1)}
   hands=[];rayHit=null;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);gl.clearColor(1,.7,.5,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const a=w/h,E=[0,H()+.88,2.25],f=a>1?.8:2*Math.atan(Math.tan(.4)/Math.max(a,.62));
-  draw(mul(persp(f,a,.05,120),look(E,[0,H()+.36,-1.1])),E,true)}
+  flatVP=mul(persp(f,a,.05,120),look(E,[0,H()+.36,-1.1]));draw(flatVP,E,true)}
 
 /* ---------- VR and passthrough ---------- */
 let session=null,base=null,space=null,isAR=false,place=true,fitting=null,fitAt=null,anchor=null,anchorJob=0,wantAnchor=false,mainHand=null,src=new Map(),vrLast=0;
@@ -413,7 +441,7 @@ async function enter(kind,overlay=false){
   base.addEventListener?.('reset',()=>{if(!fitted)place=true;else if(!anchor)beginFit()});
   const down=e=>grab(e.inputSource,e.frame),upp=e=>letGo(e.inputSource);
   s.addEventListener('selectstart',down);s.addEventListener('squeezestart',down);s.addEventListener('selectend',upp);s.addEventListener('squeezeend',upp);
-  s.addEventListener('end',()=>{session=null;src.clear();held=null;fitting=null;page='main';hover=-1;target=null;marking=null;if(fitted){fitted=false;resize(.305,1.22);start()}isAR=false;bar();last=performance.now();requestAnimationFrame(frame)});
+  s.addEventListener('end',()=>{session=null;src.clear();held=null;fitting=null;teach=null;plan=null;gripDots=[];page='main';hover=-1;target=null;marking=null;if(fitted){fitted=false;resize(.305,1.22);start()}isAR=false;bar();last=performance.now();requestAnimationFrame(frame)});
   s.requestAnimationFrame(xrFrame)}
 /* matching the overlay to a real table */
 function resize(w,l){const d=clamp(l,.6,2.2)-TL;TW=clamp(w,.2,1);TL+=d;far.forEach(c=>c.z-=d);mine.forEach(c=>c.z+=d);MP=[-(TW+.945),1.25,TL-.87];trail=[];ideal=[]}
@@ -456,24 +484,79 @@ function aimCup(m){const o=[m[12],m[13],m[14]],d=[-m[8],-m[9],-m[10]];let b=null
 function mark(c){
   const you=far.includes(c),n=()=>alive(you?far:mine).length;c.gone=c.gone?0:1;c.at=now;buzz(.8,120);snd(c.gone?'splash':'tap');
   if(!n()){over=true;tell(you?'Table cleared':'They cleared your cups','Choose New game on the sign to play again');snd(you?'win':'lose');return}
-  over=false;tell(c.gone?'Cup marked':'Cup put back',n()+' left');
+  over=false;if(you&&c.gone)learn(c);tell(c.gone?'Cup marked':'Cup put back',n()+' left');
   if(c.gone&&[6,3,1].includes(n()))wait(3,()=>{if(!real()||![6,3,1].includes(n()))return;if(you)far=rerack(far,-1);else mine=rerack(mine,1);tell('Re-rack','Move the cups onto the new rings')})}
+/* Ball in hand, without a controller. The browser can't show the page a tracked ball, but it does give 25 joints per hand,
+   so a 4 cm ball is recognised by how far apart the fingertips are held, and the throw by the moment they open. */
+const TIPS=['thumb-tip','index-finger-tip','middle-finger-tip','ring-finger-tip','pinky-finger-tip'];
+let grip0=null,teach=null;try{const g=JSON.parse(localStorage.getItem('cuppong-grip'));if(g?.length===10)grip0=g}catch(e){}
+const gaps=T=>{const o=[];for(let a=0;a<5;a++)for(let b=a+1;b<5;b++)o.push(len(sub(T[a],T[b])));return o};
+const middle=T=>[0,1,2].map(k=>T[0][k]/2+(T[1][k]+T[2][k])/4);
+function holding(T){
+  if(grip0){const g=gaps(T);return Math.sqrt(g.reduce((a,q,i)=>a+(q-grip0[i])**2,0)/10)<.011}
+  const c=middle(T),g=len(sub(T[0],T[1]));return g>.034&&g<.072&&[0,1,2].every(k=>{const d=len(sub(T[k],c));return d>.016&&d<.042})}
+const spread=T=>(len(sub(T[0],T[1]))+len(sub(T[0],T[2])))/2;
+function gripStep(o,T){
+  if(!T){if(o.grip){o.lost=o.lost||now;if(now-o.lost>.2)gripEnd(o,true)}else o.since=0;return} // fast hands can leave the cameras' view
+  o.lost=0;const sp=spread(T);
+  if(!o.grip){if(holding(T)&&now>(o.cool||0)){o.since=o.since||now;if(now-o.since>.3){o.grip=sp;o.still=0;buzz(.3,30);if(!locked())tell('Ball in hand','Now pick a cup: point with your other hand and pinch')}}else o.since=0;return}
+  if(sp>o.grip+.02)return gripEnd(o);
+  if(sp<o.grip-.022){o.grip=0;o.cool=now+.3;return}
+  o.grip+=(sp-o.grip)*.02}
+let gain=1,lastReal=null;try{gain=clamp(+localStorage.getItem('cuppong-gain')||1,.7,1.5)}catch(e){}
+function learn(c){ // a throw you marked as good shows how far the speed reading was off, so correct part of it
+  const l=lastReal;lastReal=null;if(!l||l.c!==c||now-l.t>20||l.k<.6||l.k>1.6)return;gain=clamp(gain*(1+(l.k-1)*.4),.7,1.5);try{localStorage.setItem('cuppong-gain',gain)}catch(e){}}
+function gripEnd(o,lost){
+  const h=o.hist;for(let k=0;k<6&&h.length>5&&h.at(-1).s>o.grip+.006;k++)h.pop(); // opening fingers shift the reading
+  o.grip=0;o.lost=0;o.since=0;o.cool=now+.8;const q=throwOf(h,4);if(!q||len(q.v)<1.5)return;
+  if(lost&&real()){throws++;trail=[];ideal=[];return tell('I lost sight of your hand','Keep the whole throw in front of you')}
+  q.v=q.v.map(a=>a*gain);
+  if(!real()){if(ready())launch(q.p,q.v,'you');return}
+  // Real ball: judge the throw from the hand alone, against the locked or nearest cup.
+  const e=flight(q.p,q.v),c=locked()||alive(far).reduce((m,k)=>!m||Math.hypot(k.x-e[0],k.z-e[2])<Math.hypot(m.x-e[0],m.z-e[2])?k:m,null);if(!c)return;
+  const w=solve(q.p,[c.x,c.z],clamp(Math.atan2(q.v[1],Math.hypot(q.v[0],q.v[2])),.35,1.15));trail=[];ideal=[];flight(q.p,q.v,trail);flight(q.p,w,ideal);throws++;
+  lastReal={c,t:now,k:len(w)/len(q.v)};
+  const off=Math.hypot(e[0]-c.x,e[2]-c.z);tell(off<.045?'That looked good':'Rough read from your hand',off<.045?'If it went in, hold a pinch on that cup to mark it':coachText({land:e,aim:c,speed:len(q.v),want:len(w)}))}
+function startTeach(){teach={at:now+4,n:{}};tell('Hold the ball up','Grip it as you throw, in front of your face, and keep still')}
+function teachStep(pose){
+  if(now<teach.at+1)return;const m=pose?.transform.matrix,t=teach;teach=null;let b=null;
+  for(const a of Object.values(t.n)){if(a.length<15)continue;const v=m?norm(sub(a.at(-1).c,[m[12],m[13],m[14]])):[0,0,0],k=m?-dot(v,[m[8],m[9],m[10]]):0;if(!b||k>b.k)b={k,a}}
+  if(!b)return tell("I couldn't see your hand",'Choose Teach my grip to try again');
+  const g=Array.from({length:10},(_,i)=>b.a.reduce((s,q)=>s+q.g[i],0)/b.a.length),sd=Math.sqrt(b.a.reduce((s,q)=>s+q.g.reduce((z,x,i)=>z+(x-g[i])**2,0)/10,0)/b.a.length);
+  if(sd>.006||g[0]<.025)return tell(sd>.006?'Your hand moved':'That looked like an empty pinch','Choose Teach my grip to try again');
+  grip0=g;try{localStorage.setItem('cuppong-grip',JSON.stringify(g))}catch(e){}snd('win');tell('Grip learned','Point at a cup and pinch to lock it')}
+function planStep(p){ // the throw starts where the hand last rested, so the path holds still while you swing
+  const L=locked();if(!p||!L){plan=null;return}
+  const s=planStep;if(!s.p||len(sub(p,s.p))>.025){s.p=p;s.t=now}
+  if(now-s.t>.35&&(!plan||plan.c!==L||len(sub(plan.o,s.p))>.07)){makePlan(s.p,L);planText()}
+  if(plan&&plan.c!==L)plan=null}
 const info=i=>{let o=src.get(i);if(!o)src.set(i,o={hist:[],hold:false});return o};
 function grab(i,f){
   const o=info(i);if(fitting)return corner(o);const r=f&&space&&f.getPose(i.targetRaySpace,space);
-  if(r&&!o.hold){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){choose(k);return}}
+  if(r&&!o.hold&&!o.grip){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){choose(k);return}}
   if(page==='line')return;
-  if(real()){mainHand=i;const c=r&&aimCup(r.transform.matrix);if(c)marking={c,i,t:now};return}
+  if(o.grip)return; // this hand is holding a ball, so its pinch means nothing
+  const c=r&&aimCup(r.transform.matrix);o.cup=c;o.t0=now;
+  if(real()){if(!set.cheat)mainHand=i;if(c)marking={c,i,t:now};return}
   for(const q of src.values())if(q.hold)return;
   if(ready()){o.hold=true;buzz(.3,30)}else if(turn!=='you')tell("Wait for the gnome's throw")}
 function letGo(i){
-  if(marking?.i===i)marking=null;const o=src.get(i);if(!o?.hold)return;o.hold=false;const h=o.hist;if(h.length<4||!canThrow())return;
-  // Hands slow down just before the fingers open, so use the fastest short window near the release.
-  let v=null;
-  for(let end=h.length-1;end>=Math.max(3,h.length-4);end--){const w=h.slice(Math.max(0,end-4),end+1),n=w.length,mt=w.reduce((a,s)=>a+s.t,0)/n,mp=[0,1,2].map(k=>w.reduce((a,s)=>a+s.p[k],0)/n),q=w.reduce((a,s)=>a+(s.t-mt)**2,0);if(q<1e-7)continue;const c=[0,1,2].map(k=>w.reduce((a,s)=>a+(s.t-mt)*(s.p[k]-mp[k]),0)/q);if(!v||len(c)>len(v))v=c}
-  if(!v)return;v=v.map(a=>a*(1+.2*set.power));
-  if(len(v)<1){tell('Dropped it, no throw counted');return}
+  if(marking?.i===i){const c=marking.c;marking=null;if(set.cheat&&now-src.get(i).t0<.6)pickCup(c)}const o=src.get(i);if(!o?.hold)return;o.hold=false;const h=o.hist;if(h.length<4||!canThrow())return;
+  const q=throwOf(h,4);if(!q)return;const v=q.v.map(a=>a*(1+.2*set.power));
+  if(len(v)<1){if(set.cheat&&o.cup&&now-o.t0<.6)return pickCup(o.cup);tell('Dropped it, no throw counted');return}
   launch(h.at(-1).p,v,'you');buzz(.5,40)}
+function throwOf(h,back){
+  if(h.length<4)return null;
+  // A swing is still speeding up at the release, so an average over the last frames reads far too slow. Fit
+  // position = a + b*t + c*t^2 to each short window, read the speed near its end, and keep the fastest window,
+  // because hands slow down just before the fingers finish opening.
+  let v=null,p=null;
+  for(let end=h.length-1;end>=Math.max(3,h.length-back);end--){const w=h.slice(Math.max(0,end-5),end+1),n=w.length,t1=w.at(-1).t,x=w.map(q=>(q.t-t1)*50);
+    if(x[0]>-1)continue;const S=k=>x.reduce((a,q)=>a+q**k,0),[a0,a1,a2,a3,a4]=[n,S(1),S(2),S(3),S(4)],D=a0*(a2*a4-a3*a3)-a1*(a1*a4-a3*a2)+a2*(a1*a3-a2*a2);if(Math.abs(D)<1e-6)continue;
+    const c=[0,1,2].map(k=>{const y=w.map(q=>q.p[k]-w.at(-1).p[k]),b0=y.reduce((a,q)=>a+q,0),b1=y.reduce((a,q,m)=>a+q*x[m],0),b2=y.reduce((a,q,m)=>a+q*x[m]**2,0);
+      const B=(a0*(b1*a4-a3*b2)-b0*(a1*a4-a3*a2)+a2*(a1*b2-b1*a2))/D,C=(a0*(a2*b2-b1*a3)-a1*(a1*b2-b1*a2)+b0*(a1*a3-a2*a2))/D;return(B+2*C*-.25)*50});
+    if(!v||len(c)>len(v)){v=c;p=h[end].p}}
+  return v&&{v,p}}
 function xrFrame(t,f){
   const s=f.session;if(s!==session)return;s.requestAnimationFrame(xrFrame);
   const dt=vrLast?(t-vrLast)/1000:0;vrLast=t;
@@ -481,7 +564,7 @@ function xrFrame(t,f){
     const m=p.transform.matrix,y=Math.atan2(m[8],m[10]),z=TL+.4,o=p.transform.position;
     space=base.getOffsetReferenceSpace(new XRRigidTransform({x:o.x-Math.sin(y)*z,y:base.floor?0:o.y-1.6,z:o.z-Math.cos(y)*z},{x:0,y:Math.sin(y/2),z:0,w:Math.cos(y/2)}));place=false;for(const q of src.values())q.hist=[]}}
   if(anchor)follow(f);if(wantAnchor)pin(f);
-  tick(dt);hands=[];tips=[];let aimP=null;held=null;rayHit=null;guide=[];target=null;let hv=-1;
+  tick(dt);hands=[];tips=[];let aimP=null,gripP=null;gripDots=[];mineArc=[];held=null;rayHit=null;guide=[];target=null;let hv=-1;
   const pose=(!fitted||fitAt)&&f.getViewerPose(space);
   if(fitting&&pose){const m=pose.transform.matrix,a=Math.atan2(m[8],m[10]),q=[m[12]-Math.sin(a)*1.3,m[13]-.02,m[14]-Math.cos(a)*1.3];fitting.eye=m[13];
     panel=panel?{p:panel.p.map((v,k)=>v+(q[k]-v)*.08)}:{p:q};panel.a=Math.atan2(m[12]-panel.p[0],m[14]-panel.p[2])}
@@ -489,19 +572,25 @@ function xrFrame(t,f){
     const o=info(i),r=f.getPose(i.targetRaySpace,space),g=i.gripSpace&&f.getPose(i.gripSpace,space);let p=null;
     if(i.hand&&f.getJointPose){const a=f.getJointPose(i.hand.get('thumb-tip'),space),b=f.getJointPose(i.hand.get('index-finger-tip'),space);if(a&&b){const A=a.transform.position,B=b.transform.position;p=[(A.x+B.x)/2,(A.y+B.y)/2,(A.z+B.z)/2]}
       if(!isAR)for(const j of i.hand.values()){const q=f.getJointPose(j,space);if(q){const P=q.transform.position;hands.push(null);jointDots.push([P.x,P.y,P.z,q.radius||.008])}}}
-    if(!p&&g){const m=g.transform.matrix;p=[m[12]-m[8]*.06,m[13]-m[9]*.06,m[14]-m[10]*.06]}
+    let T=null;if(i.hand&&f.getJointPose&&(set.cheat||teach)&&!fitting&&page==='main'){T=TIPS.map(n=>{const q=f.getJointPose(i.hand.get(n),space)?.transform.position;return q&&[q.x,q.y,q.z]});if(!T.every(Boolean))T=null;if(T)p=middle(T);
+      if(teach&&T&&now>teach.at)(teach.n[i.handedness]=teach.n[i.handedness]||[]).push({g:gaps(T),c:p})}
+    if(!p&&g&&!i.hand){const m=g.transform.matrix;p=[m[12]-m[8]*.06,m[13]-m[9]*.06,m[14]-m[10]*.06]}
     if(fitting){const m=r?.transform.matrix,q=i.hand?p:m&&[m[12]-m[8]*.04,m[13]-m[9]*.04,m[14]-m[10]*.04];o.tip=o.tip||[];if(q){o.tip.push(q);if(o.tip.length>12)o.tip.shift();tips.push(q)}else o.tip=[];continue}
     if(p&&(i===mainHand||!aimP||(!mainHand&&i.handedness==='right')))aimP=p;
     if(page==='line'&&i.gamepad){const[,,x=0,y=0]=i.gamepad.axes||[],z=v=>Math.abs(v)<.2?0:v*Math.abs(v)*dt;if(z(x)||z(y)){if(i.handedness==='left')nudge(z(x)*.25,z(y)*.25,0,0);else nudge(0,0,-z(x)*.25,-z(y)*.15)}}
     if(g&&!i.hand&&!fitted)hands.push(g.transform.matrix);
-    if(p){o.hist.push({t:t/1000,p});if(o.hist.length>12)o.hist.shift()}else if(!o.hold)o.hist=[];
+    if(p){o.hist.push({t:t/1000,p,s:T?spread(T):0});if(o.hist.length>16)o.hist.shift()}else if(!o.hold&&!o.grip)o.hist=[];
+    if(set.cheat&&i.hand&&!fitting&&!teach&&page==='main'&&!o.hold){gripStep(o,T);if(o.grip){gripP=p||o.hist.at(-1)?.p||null;if(p)gripDots.push(p);if(p&&!real()&&canThrow()&&!over)held=p}}
     if(o.hold&&p)held=p;
-    if(r&&!o.hold){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){hv=k;rayHit=pick.at}}
+    if(r&&!o.hold&&!o.grip){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){hv=k;rayHit=pick.at}}
     const b=i.gamepad?.buttons?.[3]?.pressed;if(b&&!o.stick&&!fitted)place=true;o.stick=b}
   hands=hands.filter(Boolean);
   if(hv!==hover){hover=hv;dirty=true}
   if(marking){const g=f.getPose(marking.i.targetRaySpace,space);if(!g||aimCup(g.transform.matrix)!==marking.c)marking=null;else if(now-marking.t>.7){const c=marking.c;marking=null;mark(c)}}
-  const from=held||(real()&&page==='main'&&!over?aimP:null);
+  if(teach)teachStep(pose);
+  planStep(live?null:gripP||held);showPlan=!!plan&&!live;
+  const lk=locked();if(lk)target=lk;if(showPlan)guide=plan.pts.slice(2);
+  const from=showPlan||lk?null:held||(real()&&page==='main'&&!over?aimP:null);
   if(from&&pose&&set.coach){ // show a sample arc to the cup you are looking at
     const m=pose.transform.matrix,e=[m[12],m[13],m[14]],l=[-m[8],-m[9],-m[10]];
     target=alive(far).map(c=>[dot(norm(sub([c.x,H()+CH,c.z],e)),l),c]).sort((a,b)=>b[0]-a[0])[0]?.[1]||null;
@@ -523,7 +612,7 @@ const boot=d=>{start();if(d?.far&&d.mode===set.mode){far=d.far;mine=d.mine;throw
   tell('Pull back and let go to throw','In VR, hold the trigger and throw');requestAnimationFrame(frame)};
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({mode:set.mode,far,mine,throws,made}));
 hot?.ready?hot.ready(boot):boot(hot?.data);
-if(location.hash==='#test')window.T={launch,solve,flight,alive,far:()=>far,mine:()=>mine,tick,set,start,st:()=>({turn,left,throws,made,msg,sub2,over,balls:balls.length,live:!!live,session:!!session}),H,bot,choose,hover:()=>hover,fit:()=>({fitted,fitting:fitting&&fitting.pts.length,fitAt,topH,TW,TL,page,anchor:!!anchor,guide:guide.length})};
+if(location.hash==='#test')window.T={bestPitch,grip:()=>({grip0,teach:!!teach,lock:!!locked(),gain,plan:plan&&{u:plan.u,a:plan.a,v:plan.v,o:plan.o},on:[...src.values()].map(o=>!!o.grip)}),pickCup,startTeach,rows,launch,solve,flight,alive,far:()=>far,mine:()=>mine,tick,set,start,st:()=>({turn,left,throws,made,msg,sub2,over,balls:balls.length,live:!!live,session:!!session}),H,bot,choose,hover:()=>hover,fit:()=>({fitted,fitting:fitting&&fitting.pts.length,fitAt,topH,TW,TL,page,anchor:!!anchor,guide:guide.length})};
 }
 </script>
 </body>
