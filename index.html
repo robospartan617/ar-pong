@@ -48,7 +48,7 @@ dialog ol{padding-left:22px}dialog li{margin:8px 0}
     <li><strong>In VR:</strong> hold the trigger (or pinch your fingers) and a ball appears in that hand. Throw it underhand or overhand and let go at the top of the swing.</li>
     <li><strong>On your real table:</strong> choose Overlay my table, then touch three corners in order: near left, near right, far right. Nudge the outline until it sits on the edges, then choose Done.</li>
     <li><strong>With real cups:</strong> on the sign, set Cups to Real. Stand your cups on the rings and follow the arc with a real ball. When one goes in, point at that cup and hold the trigger or a pinch to mark it.</li>
-    <li><strong>Cheat mode:</strong> turn it on, then point at a cup and pinch (or click the cup) to lock it. Hold a ball still where you want to let go. The yellow dots are your swing, the teal dots are the flight, and the yellow ball shows the speed to copy. No controller is needed: the game knows you have a ball from the shape of your grip. Choose Teach my grip on the sign if it guesses wrong.</li>
+    <li><strong>Cheat mode:</strong> turn it on and a pad appears beside you. Tap a cup on its map, then press Lock cup with your fingertip. You can also point at the pad and pinch. It shows the speed to throw, and the cup stays locked until you press Unlock. Hold a ball still where you want to let go. The yellow dots are your swing, the teal dots are the flight, and the yellow ball shows the speed to copy. No controller is needed: the game knows you have a ball from the shape of your grip. Choose Teach my grip on the sign if it guesses wrong.</li>
     <li><strong>On a flat screen:</strong> press anywhere on the table, pull back, and let go. On a keyboard, use the arrows to aim and set power, then space.</li>
     <li>Point at the sign on your left in VR to change mode, aim help, throw strength or table height. Press the thumbstick to bring the table back in front of you.</li>
     <li>A bounce shot takes two cups. The cups re-rack at 6, 3 and 1.</li>
@@ -84,8 +84,9 @@ const OPT=[
  {k:'height',n:'Table height',v:['60 cm','70 cm','80 cm','90 cm']},
  {k:'cups',n:'Cups',v:['Virtual','Real']},
  {k:'cheat',n:'Cheat mode',v:['Off','On']},
+ {k:'side',n:'Lock pad side',v:['Left','Right']},
  {k:'sound',n:'Sound',v:['Off','On']}];
-const set={mode:0,level:0,help:1,coach:1,power:0,height:1,cups:0,cheat:0,sound:1};
+const set={mode:0,level:0,help:1,coach:1,power:0,height:1,cups:0,cheat:0,side:0,sound:1};
 let best=0;
 try{const s=JSON.parse(localStorage.getItem('cuppong')||'{}');for(const o of OPT)if(s[o.k]>=0&&s[o.k]<o.v.length)set[o.k]=s[o.k];best=s.best|0}catch(e){}
 const save=()=>{try{localStorage.setItem('cuppong',JSON.stringify({...set,best}))}catch(e){}};
@@ -118,7 +119,7 @@ function solve(p,t,pitch){ // speed that lands on t at the given pitch
   for(let i=0;i<22;i++){const m=(a+b)/2,e=flight(p,V(m));Math.hypot(e[0]-p[0],e[2]-p[2])<d?a=m:b=m}
   return V((a+b)/2)}
 /* cheat mode: a locked cup and the easiest throw that reaches it */
-let lock=null,plan=null;
+let lock=null,plan=null,sel=null,lastSpeed=0;
 const locked=()=>set.cheat&&lock&&!lock.gone&&far.includes(lock)?lock:null;
 function bestPitch(p,t){ // the angle that forgives the most: widest way into the cup, least harm from a small error
   let b=[-1,.78];const far2=e=>Math.hypot(e[0]-p[0],e[2]-p[2]);
@@ -132,7 +133,15 @@ function runner(){ // a ball that swings and flies at the true speed, over and o
   const ts=2*SWING/plan.u,tf=(plan.pts.length-1)*18*DT,t=(now-plan.t0)%(ts+tf+.8);
   if(t<ts){const k=SWING*(1-(t/ts)**2);return plan.o.map((q,i)=>q-plan.n[i]*k)}
   const x=(t-ts)/(18*DT),i=Math.floor(x);if(i>=plan.pts.length-1)return plan.pts.at(-1);return plan.pts[i].map((q,k)=>q+(plan.pts[i+1][k]-q)*(x-i))}
-function pickCup(c){if(!far.includes(c))return;if(c.gone)return;lock=c;plan=null;snd('tap',3);buzz(.5,50);tell('Cup locked',session?'Hold the ball still where you will let go':'Match your arc to the teal one')}
+function chosen(){ // the cup the pad is set to; moves on by itself only when that cup is out of the game
+  if(!set.cheat)return null;if(!sel||!far.includes(sel)||(sel.gone&&(set.mode||real())))sel=alive(far)[0]||null;return sel}
+function pickCup(c,quiet){
+  if(!far.includes(c)||c.gone)return;if(locked()){if(!quiet&&c!==lock)tell('Cup is locked','Press Unlock to pick another');return}
+  if(sel===c)return;sel=c;dirty=true;snd('tap',3);buzz(.3,30)}
+function toggleLock(){
+  if(locked()){lock=null;plan=null;snd('tap',2);buzz(.4,40);tell('Unlocked','Pick a cup, then press Lock cup')}
+  else{const c=chosen();if(!c||c.gone)return;lock=c;plan=null;snd('rim',3);buzz(.8,90);tell('Cup locked','It stays locked until you press Unlock')}
+  bar();dirty=true}
 const planText=()=>tell('Ball ready','Throw '+plan.u.toFixed(1)+' m/s at '+Math.round(plan.a*57.3)+'°. Follow the dots');
 
 function rack(n,side){ // side -1: far cups, 1: your cups
@@ -146,8 +155,8 @@ const alive=a=>a.filter(c=>!c.gone);
 const wait=(s,f)=>later.push({t:now+s,f});
 const tell=(a,b='')=>{msg=a;sub2=b;dirty=true;$('say').firstElementChild.textContent=b?a+'. '+b:a};
 function start(){
-  far=rack(10,-1);mine=set.mode===2?rack(10,1):[];held=null;balls=[];later=[];live=null;lock=plan=null;turn='you';left=2;hits=throws=made=streak=0;over=false;trail=[];ideal=[];
-  if(set.cheat&&!real())return tell('Pick a cup',session?'Point at it and pinch':'Click the cup you want to hit');
+  far=rack(10,-1);mine=set.mode===2?rack(10,1):[];held=null;balls=[];later=[];live=null;lock=plan=sel=null;lastSpeed=0;turn='you';left=2;hits=throws=made=streak=0;over=false;trail=[];ideal=[];
+  if(set.cheat&&!real())return tell('Pick a cup',session?'Use the pad beside you, then press Lock cup':'Click it, then press Lock cup');
   if(real())return tell('Set up your cups','Stand one on each ring');
   tell(['Practice','Solo','Your throw'][set.mode],['Cups come back after each hit','Clear all 10 in as few throws as you can','Two balls each, first to clear the table wins'][set.mode])}
 function rerack(a,side){const n=alive(a).length;if([6,3,1].includes(n)&&a.length!==n)return rack(n,side);return a}
@@ -165,8 +174,8 @@ function launch(p,v,who){
     const L=locked(),near=L?{k:L,d:Math.hypot(L.x-e[0],L.z-e[2])}:c.reduce((m,k)=>{const d=Math.hypot(k.x-e[0],k.z-e[2]);return !m||d<m.d?{d,k}:m},null);
     if(near){
       const pitch=clamp(Math.atan2(v[1],Math.hypot(v[0],v[2])),.35,1.15),w=solve(p,[near.k.x,near.k.z],pitch);
-      b.aim=near.k;b.want=len(w);b.speed=len(v);b.land=e;
-      const k=L?.93:[0,.5,.85][set.help];if(near.d<(L?1:.6)&&k){b.v=v.map((a,i)=>a+(w[i]-a)*k);b.land=flight(p,b.v)}
+      lastSpeed=len(v);b.aim=near.k;b.want=len(w);b.speed=len(v);b.land=e;
+      const k=L?clamp(1.35-near.d*.5,.7,1):[0,.5,.85][set.help];if(near.d<(L?1.2:.6)&&k){b.v=v.map((a,i)=>a+(w[i]-a)*k);b.land=flight(p,b.v)}
       b.speed=len(b.v);ideal=[];flight(p,w,ideal)}
     trail=[];flight(p,b.v,trail);throws++;dirty=true}
   balls.push(b);if(balls.length>6)balls.shift();live=b;snd('throw');return b}
@@ -313,7 +322,8 @@ const Mposts=mk(a=>{for(const x of[-.95,.95])box(a,x,.85,-3.05,.07,1.7,.05,hex('
 /* ---------- sign textures ---------- */
 const tex=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const t=gl.createTexture();return{c,g:c.getContext('2d'),t}};
 const up=s=>{gl.bindTexture(gl.TEXTURE_2D,s.t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,s.c);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)};
-const score=tex(1024,512),menu=tex(768,1024);let dirty=true,hover=-1;
+const score=tex(1024,512),menu=tex(768,1024),pad=tex(640,800);let padHot='';
+let dirty=true,hover=-1;
 const TF='"Lilita One",Rubik,sans-serif',BF='Rubik,system-ui,sans-serif';
 function fit(g,t,x,y,max,px,f,w=''){do{g.font=w+' '+px+'px '+f;px-=3}while(g.measureText(t).width>max&&px>18);g.fillText(t,x,y)}
 let page='main';
@@ -323,7 +333,7 @@ const rows=()=>page==='line'?[
   nud('Turn left','Turn right',k=>nudge(0,0,-.0087*k,0)),nud('Lower','Raise',k=>nudge(0,0,0,.005*k)),
   nud('Narrower','Wider',k=>resize(TW+.005*k,TL)),nud('Shorter','Longer',k=>resize(TW,TL+.005*k)),
   {a:'Touch the corners again',f:beginFit},{a:'Done',go:1,f:lockFit}]
- :[...OPT.filter(o=>!(o.k==='cups'&&!fitted)&&!(o.k==='height'&&fitted)).map(o=>({a:o.n,b:o.v[set[o.k]],k:o.k,f:()=>cycle(o)})),
+ :[...OPT.filter(o=>!(o.k==='cups'&&!fitted)&&!(o.k==='height'&&fitted)&&!(o.k==='side'&&!set.cheat)).map(o=>({a:o.n,b:o.v[set[o.k]],k:o.k,f:()=>cycle(o)})),
   ...(set.cheat&&session?[{a:'Teach my grip',go:1,f:startTeach}]:[]),{a:'New game',go:1,f:start},...(isAR?[{a:fitted?'Line up the table':'Overlay my real table',go:1,f:()=>fitted?openLine():beginFit()}]:[]),{a:'Leave',go:1,f:()=>session&&session.end()}];
 function signs(){
   let g=score.g;g.clearRect(0,0,1024,512);g.fillStyle='#3a1420';g.beginPath();g.roundRect(0,0,1024,512,40);g.fill();g.fillStyle='#fff6e6';g.beginPath();g.roundRect(18,18,988,476,28);g.fill();
@@ -338,9 +348,30 @@ function signs(){
     const cell=(x,wd,lit)=>{g.fillStyle=lit?'#ffc145':w.go?'#ffd9b0':'#fff6e6';g.beginPath();g.roundRect(x,y,wd,hh,20);g.fill();g.fillStyle='#3a1420'};
     if(w.two){g.textAlign='center';cell(20,358,on&&!rr);fit(g,w.a,199,y+hh/2,320,px,BF,'600');cell(390,358,on&&rr);fit(g,w.b,569,y+hh/2,320,px,BF,'600');return}
     cell(20,728,on);g.textAlign=w.b?'left':'center';fit(g,w.a,w.b?48:384,y+hh/2,w.b?380:680,px,BF,'600');if(w.b){g.fillStyle='#b71c31';g.textAlign='right';fit(g,w.b,720,y+hh/2,290,px,BF,'600')}});
-  up(menu);dirty=false}
+  up(menu);if(set.cheat)drawPad();const b=$('olock');if(b)b.textContent=locked()?'Unlock':'Lock cup';dirty=false}
 document.fonts?.load&&Promise.all([document.fonts.load('40px "Lilita One"'),document.fonts.load('600 40px Rubik')]).then(()=>{dirty=true}).catch(()=>{});
-const MW=.75,MH=1,MA=1.05;let MP=[-1.25,1.25,.35]; // sign on your left, turned to face you
+/* the lock pad: speed on top, a map of the cups, and one Lock/Unlock button */
+const PW=.32,PH=.4,mapX=c=>320+c.x*1300,mapY=c=>440+(c.z+TL-.205)*1070;
+function drawPad(){
+  const g=pad.g,L=locked(),c0=chosen();g.clearRect(0,0,640,800);g.fillStyle='#3a1420';g.beginPath();g.roundRect(0,0,640,800,44);g.fill();
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff6e6';
+  if(L&&plan){fit(g,plan.u.toFixed(1)+' m/s',320,78,580,118,TF);fit(g,Math.round(plan.u*2.237)+' mph at '+Math.round(plan.a*57.3)+'° up',320,162,580,42,BF,'600');g.fillStyle='#ffc145';fit(g,lastSpeed?'Last throw '+lastSpeed.toFixed(1)+' m/s':'Throw at this speed',320,210,580,34,BF,'500')}
+  else{fit(g,'Pick a cup',320,90,580,90,TF);fit(g,'then press Lock cup',320,172,580,42,BF,'600')}
+  for(const c of far){const on=c===c0,x=mapX(c),y=mapY(c);g.globalAlpha=c.gone?.25:L&&!on?.45:1;g.beginPath();g.arc(x,y,46,0,7);g.fillStyle=on?'#ffc145':'#d7263d';g.fill();g.lineWidth=padHot===c?10:5;g.strokeStyle='#fff6e6';g.stroke();if(on&&L){g.fillStyle='#3a1420';g.beginPath();g.arc(x,y,20,0,7);g.fill()}}
+  g.globalAlpha=1;g.fillStyle=padHot==='lock'?'#ffffff':L?'#ffc145':'#fff6e6';g.beginPath();g.roundRect(30,630,580,140,30);g.fill();g.fillStyle='#3a1420';fit(g,L?'Unlock':'Lock cup',320,702,540,84,TF);up(pad)}
+function padAt(){const k=set.side?1:-1,a=-k*.6,t=.45,n=[Math.sin(a)*Math.cos(t),Math.sin(t),Math.cos(a)*Math.cos(t)],x=[Math.cos(a),0,-Math.sin(a)];return{p:[k*(TW+.2),H()+.27,TL+.02],x,y:cross(n,x),n}}
+const padOn=()=>set.cheat&&session&&!fitting&&page==='main';
+function padHit(u,v){ // what is under a point on the pad, in texture pixels
+  if(u<0||v<0||u>640||v>800)return null;if(v>610)return'lock';let b='',d=66;for(const c of far){const e=Math.hypot(mapX(c)-u,mapY(c)-v);if(!c.gone&&e<d){d=e;b=c}}return b}
+const padUV=(A,q)=>{const h=sub(q,A.p);return[(dot(h,A.x)/PW+.5)*640,(.5-dot(h,A.y)/PH)*800,dot(h,A.n)]};
+function padRay(m){const A=padAt(),o=[m[12],m[13],m[14]],d=[-m[8],-m[9],-m[10]],k=dot(d,A.n);if(k>-.05)return null;const t=dot(sub(A.p,o),A.n)/k;if(t<0)return null;const q=o.map((v,i)=>v+d[i]*t),[u,v]=padUV(A,q),h=padHit(u,v);return h===null?null:{h,q}}
+function padPress(h){if(h==='lock')toggleLock();else if(h)pickCup(h)}
+function padPoke(o,q){ // a fingertip going through the face presses once, and must come back out before it can press again
+  const[u,v,d]=padUV(padAt(),q),h=d<.07&&d>-.05?padHit(u,v):null;
+  if(h===null){o.poke=d>0?'out':o.poke==='in'&&d>-.12?'in':'';return null}
+  if(d>.03)o.poke='out';else if(d<.008&&o.poke==='out'){o.poke='in';if(h&&now>(o.pokeT||0)){o.pokeT=now+.35;padPress(h)}}
+  return h}
+const MW=.75,MH=1,MA=1.05;let MP=[-1.25,1.37,.35]; // sign on your left, turned to face you
 const Mmenu=()=>TRS(...MP,MW,MH,1,MA);
 function pick(o,d){ // ray against the sign, gives a row number
   const n=[Math.sin(MA),0,Math.cos(MA)],x=[Math.cos(MA),0,-Math.sin(MA)],k=dot(d,n);if(k>-.05)return -1;
@@ -377,8 +408,9 @@ function draw(VP,E,room){
   for(const q of drops)d(Mball,TRS(...q.p,.006),0,SUN);
   for(const m of hands)d(Mglove,m);
   const dots=(a,c,s)=>a.forEach(p=>d(Mball,TRS(...p,s),6,c));
-  if(set.coach&&!live&&!guide.length&&!mineArc.length){dots(trail,hex('#ffb000'),.0065);if(ideal.length&&!(balls.at(-1)?.cup))dots(ideal,TEAL,.006)}
+  if(set.coach&&!live&&(!guide.length||showPlan)&&!mineArc.length){dots(trail,hex('#ffb000'),.0065);if(ideal.length&&!showPlan&&!(balls.at(-1)?.cup))dots(ideal,TEAL,.006)}
   dots(guide,TEAL,.007);
+  const lc=locked();if(lc)d(Mbox,TRS(lc.x,h+CH+.13,lc.z,.005,.2,.005),6,TEAL);
   if(plan&&showPlan){dots(plan.back,SUN,.006);if(session)d(Mball,TRS(...runner(),R*.8),6,SUN)}
   if(mineArc.length)dots(mineArc,hex('#ffb000'),.0065);
   // see-through parts last
@@ -387,7 +419,7 @@ function draw(VP,E,room){
   if(rc)for(const c of[...far,...mine])flat(c.x,h+.004,c.z,CB*2.5,5,c.gone?INK:RED,c.gone?.35:1);
   else for(const c of[...far,...mine])if(!c.gone)flat(c.x+.012,h+.0016,c.z+.01,.125,2,INK,.42);
   for(const p of[...balls.filter(b=>!b.cup).map(b=>b.p),...(held?[held]:[])]){const on=Math.abs(p[0])<TW&&Math.abs(p[2])<TL&&p[1]>h;flat(p[0],on?h+.002:.006,p[2],.07+.06*clamp(p[1]-(on?h:0),0,1),2,INK,.5)}
-  if(target)flat(target.x,h+CH+.006,target.z,.15,5,SUN,1);
+  if(target)flat(target.x,h+CH+.006,target.z,lc?.17:.15,5,lc?TEAL:SUN,1);
   if(marking)flat(marking.c.x,h+CH+.008,marking.c.z,.06+.2*clamp((now-marking.t)/.7,0,1),5,TEAL,1);
   for(const p of gripDots)flat(p[0],p[1],p[2],.085,5,TEAL,1);
   if(plan&&showPlan&&session)flat(...plan.o,.1,5,SUN,1);
@@ -395,6 +427,7 @@ function draw(VP,E,room){
   gl.activeTexture(gl.TEXTURE0);gl.depthMask(true);
   gl.bindTexture(gl.TEXTURE_2D,score.t);d(Mq,fitted?TRS(0,h+1.2,-TL-.75,1.1,.55,1):TRS(0,2.05,-3,2.2,1.1,1),1);
   if(session){gl.bindTexture(gl.TEXTURE_2D,menu.t);d(Mq,Mmenu(),1)}
+  if(padOn()){const A=padAt();gl.bindTexture(gl.TEXTURE_2D,pad.t);d(Mq,new Float32Array([...A.x.map(v=>v*PW),0,...A.y.map(v=>v*PH),0,...A.n,0,...A.p,1]),1)}
   gl.disable(gl.BLEND)}
 
 /* ---------- flat screen play ---------- */
@@ -418,7 +451,7 @@ function frame(t){
   const q=Math.min(devicePixelRatio||1,2),w=Math.round(cv.clientWidth*q),h=Math.round(cv.clientHeight*q);if(!w||!h)return;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   const v=shot();held=canThrow()&&!over?ballAt():null;guide=[];target=null;
   if(v&&held){flight(held,v,guide);const e=guide.at(-1);if(set.help===2)target=alive(far).reduce((m,c)=>!m||Math.hypot(c.x-e[0],c.z-e[2])<Math.hypot(m.x-e[0],m.z-e[2])?c:m,null);guide=set.coach?guide.slice(1,Math.ceil(guide.length*[.5,.65,1][set.help])):[]}
-  const L=locked();mineArc=[];showPlan=false;gripDots=[];if(L&&held){if(!plan||plan.c!==L||len(sub(plan.o,held))>.004)makePlan(held,L);target=L;if(v){flight(held,v,mineArc);mineArc=mineArc.slice(1)}guide=plan.pts.slice(1)}
+  const L=locked();mineArc=[];if(set.cheat)target=L||chosen();showPlan=false;gripDots=[];if(L&&held){if(!plan||plan.c!==L||len(sub(plan.o,held))>.004){const first=plan?.c!==L;makePlan(held,L);dirty=true;if(first)tell('Cup locked','Throw '+plan.u.toFixed(1)+' m/s. Match your arc to the teal one')}if(v){flight(held,v,mineArc);mineArc=mineArc.slice(1)}guide=plan.pts.slice(1)}
   hands=[];rayHit=null;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);gl.clearColor(1,.7,.5,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const a=w/h,E=[0,H()+.88,2.25],f=a>1?.8:2*Math.atan(Math.tan(.4)/Math.max(a,.62));
   flatVP=mul(persp(f,a,.05,120),look(E,[0,H()+.36,-1.1]));draw(flatVP,E,true)}
@@ -441,10 +474,10 @@ async function enter(kind,overlay=false){
   base.addEventListener?.('reset',()=>{if(!fitted)place=true;else if(!anchor)beginFit()});
   const down=e=>grab(e.inputSource,e.frame),upp=e=>letGo(e.inputSource);
   s.addEventListener('selectstart',down);s.addEventListener('squeezestart',down);s.addEventListener('selectend',upp);s.addEventListener('squeezeend',upp);
-  s.addEventListener('end',()=>{session=null;src.clear();held=null;fitting=null;teach=null;plan=null;gripDots=[];page='main';hover=-1;target=null;marking=null;if(fitted){fitted=false;resize(.305,1.22);start()}isAR=false;bar();last=performance.now();requestAnimationFrame(frame)});
+  s.addEventListener('end',()=>{session=null;src.clear();held=null;planStep.rest=null;padHot='';fitting=null;teach=null;plan=null;gripDots=[];page='main';hover=-1;target=null;marking=null;if(fitted){fitted=false;resize(.305,1.22);start()}isAR=false;bar();last=performance.now();requestAnimationFrame(frame)});
   s.requestAnimationFrame(xrFrame)}
 /* matching the overlay to a real table */
-function resize(w,l){const d=clamp(l,.6,2.2)-TL;TW=clamp(w,.2,1);TL+=d;far.forEach(c=>c.z-=d);mine.forEach(c=>c.z+=d);MP=[-(TW+.945),1.25,TL-.87];trail=[];ideal=[]}
+function resize(w,l){const d=clamp(l,.6,2.2)-TL;TW=clamp(w,.2,1);TL+=d;far.forEach(c=>c.z-=d);mine.forEach(c=>c.z+=d);MP=[-(TW+.945),1.37,TL-.87];trail=[];ideal=[]}
 function setSpace(){const a=fitAt.yaw/2;space=base.getOffsetReferenceSpace(new XRRigidTransform({x:fitAt.x,y:fitAt.y,z:fitAt.z},{x:0,y:Math.sin(a),z:0,w:Math.cos(a)}));for(const q of src.values())q.hist=[]}
 const dropAnchor=()=>{try{anchor?.delete()}catch(e){}anchor=null;anchorJob++;wantAnchor=false};
 function beginFit(){dropAnchor();fitted=false;fitting={pts:[]};space=base;place=false;page='main';held=null;balls=[];live=null;later=[];for(const q of src.values()){q.hist=[];q.hold=false}askCorner()}
@@ -499,7 +532,7 @@ const spread=T=>(len(sub(T[0],T[1]))+len(sub(T[0],T[2])))/2;
 function gripStep(o,T){
   if(!T){if(o.grip){o.lost=o.lost||now;if(now-o.lost>.2)gripEnd(o,true)}else o.since=0;return} // fast hands can leave the cameras' view
   o.lost=0;const sp=spread(T);
-  if(!o.grip){if(holding(T)&&now>(o.cool||0)){o.since=o.since||now;if(now-o.since>.3){o.grip=sp;o.still=0;buzz(.3,30);if(!locked())tell('Ball in hand','Now pick a cup: point with your other hand and pinch')}}else o.since=0;return}
+  if(!o.grip){if(holding(T)&&now>(o.cool||0)){o.since=o.since||now;if(now-o.since>.3){o.grip=sp;o.still=0;buzz(.3,30);if(!locked())tell('Ball in hand','Pick a cup on the pad, then press Lock cup')}}else o.since=0;return}
   if(sp>o.grip+.02)return gripEnd(o);
   if(sp<o.grip-.022){o.grip=0;o.cool=now+.3;return}
   o.grip+=(sp-o.grip)*.02}
@@ -514,7 +547,7 @@ function gripEnd(o,lost){
   if(!real()){if(ready())launch(q.p,q.v,'you');return}
   // Real ball: judge the throw from the hand alone, against the locked or nearest cup.
   const e=flight(q.p,q.v),c=locked()||alive(far).reduce((m,k)=>!m||Math.hypot(k.x-e[0],k.z-e[2])<Math.hypot(m.x-e[0],m.z-e[2])?k:m,null);if(!c)return;
-  const w=solve(q.p,[c.x,c.z],clamp(Math.atan2(q.v[1],Math.hypot(q.v[0],q.v[2])),.35,1.15));trail=[];ideal=[];flight(q.p,q.v,trail);flight(q.p,w,ideal);throws++;
+  const w=solve(q.p,[c.x,c.z],clamp(Math.atan2(q.v[1],Math.hypot(q.v[0],q.v[2])),.35,1.15));lastSpeed=len(q.v);trail=[];ideal=[];flight(q.p,q.v,trail);flight(q.p,w,ideal);throws++;
   lastReal={c,t:now,k:len(w)/len(q.v)};
   const off=Math.hypot(e[0]-c.x,e[2]-c.z);tell(off<.045?'That looked good':'Rough read from your hand',off<.045?'If it went in, hold a pinch on that cup to mark it':coachText({land:e,aim:c,speed:len(q.v),want:len(w)}))}
 function startTeach(){teach={at:now+4,n:{}};tell('Hold the ball up','Grip it as you throw, in front of your face, and keep still')}
@@ -524,17 +557,20 @@ function teachStep(pose){
   if(!b)return tell("I couldn't see your hand",'Choose Teach my grip to try again');
   const g=Array.from({length:10},(_,i)=>b.a.reduce((s,q)=>s+q.g[i],0)/b.a.length),sd=Math.sqrt(b.a.reduce((s,q)=>s+q.g.reduce((z,x,i)=>z+(x-g[i])**2,0)/10,0)/b.a.length);
   if(sd>.006||g[0]<.025)return tell(sd>.006?'Your hand moved':'That looked like an empty pinch','Choose Teach my grip to try again');
-  grip0=g;try{localStorage.setItem('cuppong-grip',JSON.stringify(g))}catch(e){}snd('win');tell('Grip learned','Point at a cup and pinch to lock it')}
-function planStep(p){ // the throw starts where the hand last rested, so the path holds still while you swing
-  const L=locked();if(!p||!L){plan=null;return}
-  const s=planStep;if(!s.p||len(sub(p,s.p))>.025){s.p=p;s.t=now}
-  if(now-s.t>.35&&(!plan||plan.c!==L||len(sub(plan.o,s.p))>.07)){makePlan(s.p,L);planText()}
-  if(plan&&plan.c!==L)plan=null}
+  grip0=g;try{localStorage.setItem('cuppong-grip',JSON.stringify(g))}catch(e){}snd('win');tell('Grip learned','Pick a cup on the pad, then press Lock cup')}
+function planStep(p,pose){ // the throw starts where the ball last rested, so the path holds still while you swing and after you throw
+  const L=locked(),s=planStep;if(!L){plan=null;s.p=null;return}
+  if(!plan||plan.c!==L){let o=s.rest;if(!o&&pose){const m=pose.transform.matrix;o=[m[12]+.12,m[13]-.35,m[14]-.3]}if(o){makePlan(o,L);dirty=true}}
+  if(!p){s.p=null;return}
+  if(!s.p||len(sub(p,s.p))>.025){s.p=p;s.t=now}
+  if(now-s.t>.35&&(!s.rest||len(sub(plan.o,s.p))>.07)){s.rest=s.p;makePlan(s.p,L);planText()}}
 const info=i=>{let o=src.get(i);if(!o)src.set(i,o={hist:[],hold:false});return o};
 function grab(i,f){
   const o=info(i);if(fitting)return corner(o);const r=f&&space&&f.getPose(i.targetRaySpace,space);
   if(r&&!o.hold&&!o.grip){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){choose(k);return}}
   if(page==='line')return;
+  if(r&&!o.hold&&padOn()){const q=padRay(r.transform.matrix);if(q){if(now>(o.pokeT||0)){o.pokeT=now+.35;padPress(q.h)}return}}
+  if(o.poke==='in')return;
   if(o.grip)return; // this hand is holding a ball, so its pinch means nothing
   const c=r&&aimCup(r.transform.matrix);o.cup=c;o.t0=now;
   if(real()){if(!set.cheat)mainHand=i;if(c)marking={c,i,t:now};return}
@@ -564,7 +600,7 @@ function xrFrame(t,f){
     const m=p.transform.matrix,y=Math.atan2(m[8],m[10]),z=TL+.4,o=p.transform.position;
     space=base.getOffsetReferenceSpace(new XRRigidTransform({x:o.x-Math.sin(y)*z,y:base.floor?0:o.y-1.6,z:o.z-Math.cos(y)*z},{x:0,y:Math.sin(y/2),z:0,w:Math.cos(y/2)}));place=false;for(const q of src.values())q.hist=[]}}
   if(anchor)follow(f);if(wantAnchor)pin(f);
-  tick(dt);hands=[];tips=[];let aimP=null,gripP=null;gripDots=[];mineArc=[];held=null;rayHit=null;guide=[];target=null;let hv=-1;
+  tick(dt);hands=[];tips=[];let aimP=null,gripP=null;gripDots=[];mineArc=[];held=null;rayHit=null;guide=[];target=null;let hv=-1,hot2='';
   const pose=(!fitted||fitAt)&&f.getViewerPose(space);
   if(fitting&&pose){const m=pose.transform.matrix,a=Math.atan2(m[8],m[10]),q=[m[12]-Math.sin(a)*1.3,m[13]-.02,m[14]-Math.cos(a)*1.3];fitting.eye=m[13];
     panel=panel?{p:panel.p.map((v,k)=>v+(q[k]-v)*.08)}:{p:q};panel.a=Math.atan2(m[12]-panel.p[0],m[14]-panel.p[2])}
@@ -582,15 +618,18 @@ function xrFrame(t,f){
     if(p){o.hist.push({t:t/1000,p,s:T?spread(T):0});if(o.hist.length>16)o.hist.shift()}else if(!o.hold&&!o.grip)o.hist=[];
     if(set.cheat&&i.hand&&!fitting&&!teach&&page==='main'&&!o.hold){gripStep(o,T);if(o.grip){gripP=p||o.hist.at(-1)?.p||null;if(p)gripDots.push(p);if(p&&!real()&&canThrow()&&!over)held=p}}
     if(o.hold&&p)held=p;
-    if(r&&!o.hold&&!o.grip){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){hv=k;rayHit=pick.at}}
+    if(r&&!o.hold&&!o.grip){const m=r.transform.matrix,k=pick([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);if(k>=0){hv=k;rayHit=pick.at}
+      else if(padOn()){const q=padRay(m);if(q){hot2=q.h||hot2;rayHit=q.q}else if(!locked()){const c=aimCup(m);if(c&&far.includes(c)&&!c.gone){if(o.dw!==c){o.dw=c;o.dt=now}else if(now-o.dt>.35)pickCup(c,true)}else o.dw=null}}}
+    if(padOn()&&!o.hold&&!o.grip){const m=r?.transform.matrix,q=T?T[1]:!i.hand&&m&&[m[12]-m[8]*.02,m[13]-m[9]*.02,m[14]-m[10]*.02];if(q){const h=padPoke(o,q);if(h)hot2=h}}
     const b=i.gamepad?.buttons?.[3]?.pressed;if(b&&!o.stick&&!fitted)place=true;o.stick=b}
   hands=hands.filter(Boolean);
   if(hv!==hover){hover=hv;dirty=true}
+  if(hot2!==padHot){padHot=hot2;dirty=true}
   if(marking){const g=f.getPose(marking.i.targetRaySpace,space);if(!g||aimCup(g.transform.matrix)!==marking.c)marking=null;else if(now-marking.t>.7){const c=marking.c;marking=null;mark(c)}}
   if(teach)teachStep(pose);
-  planStep(live?null:gripP||held);showPlan=!!plan&&!live;
-  const lk=locked();if(lk)target=lk;if(showPlan)guide=plan.pts.slice(2);
-  const from=showPlan||lk?null:held||(real()&&page==='main'&&!over?aimP:null);
+  planStep(live?null:gripP||held,pose);showPlan=!!plan&&!live;
+  const lk=locked();if(set.cheat)target=lk||chosen();if(showPlan)guide=plan.pts.slice(2);
+  const from=set.cheat?null:held||(real()&&page==='main'&&!over?aimP:null);
   if(from&&pose&&set.coach){ // show a sample arc to the cup you are looking at
     const m=pose.transform.matrix,e=[m[12],m[13],m[14]],l=[-m[8],-m[9],-m[10]];
     target=alive(far).map(c=>[dot(norm(sub([c.x,H()+CH,c.z],e)),l),c]).sort((a,b)=>b[0]-a[0])[0]?.[1]||null;
@@ -603,8 +642,8 @@ function xrFrame(t,f){
 const jointDots=[];
 
 /* ---------- page controls ---------- */
-function bar(){$('bar').innerHTML=OPT.map((o,i)=>o.k==='power'||o.k==='cups'?'':`<button id="o${i}" data-i="${i}"><b>${o.n}</b>${o.v[set[o.k]]}</button>`).join('')+'<button id="onew" class="go">New game</button>'}
-$('bar').addEventListener('click',e=>{const b=e.target.closest('button');if(b){wake();const id=b.id;if(b.dataset.i)cycle(OPT[b.dataset.i]);else start();snd('tap',2);bar();dirty=true;$(id)?.focus()}});
+function bar(){$('bar').innerHTML=OPT.map((o,i)=>o.k==='power'||o.k==='cups'||o.k==='side'?'':`<button id="o${i}" data-i="${i}"><b>${o.n}</b>${o.v[set[o.k]]}</button>`).join('')+(set.cheat?`<button id="olock" class="go">${locked()?'Unlock':'Lock cup'}</button>`:'')+'<button id="onew" class="go">New game</button>'}
+$('bar').addEventListener('click',e=>{const b=e.target.closest('button');if(b){wake();const id=b.id;if(b.dataset.i)cycle(OPT[b.dataset.i]);else if(id==='olock')toggleLock();else start();snd('tap',2);bar();dirty=true;$(id)?.focus()}});
 const noVR=w=>{$('why').textContent=w;$('dvr').showModal()};
 $('vr').onclick=()=>enter('immersive-vr');$('fit').onclick=()=>enter('immersive-ar',true);$('ar').onclick=()=>enter('immersive-ar');$('help').onclick=()=>$('dhelp').showModal();
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
@@ -612,7 +651,7 @@ const boot=d=>{start();if(d?.far&&d.mode===set.mode){far=d.far;mine=d.mine;throw
   tell('Pull back and let go to throw','In VR, hold the trigger and throw');requestAnimationFrame(frame)};
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({mode:set.mode,far,mine,throws,made}));
 hot?.ready?hot.ready(boot):boot(hot?.data);
-if(location.hash==='#test')window.T={bestPitch,grip:()=>({grip0,teach:!!teach,lock:!!locked(),gain,plan:plan&&{u:plan.u,a:plan.a,v:plan.v,o:plan.o},on:[...src.values()].map(o=>!!o.grip)}),pickCup,startTeach,rows,launch,solve,flight,alive,far:()=>far,mine:()=>mine,tick,set,start,st:()=>({turn,left,throws,made,msg,sub2,over,balls:balls.length,live:!!live,session:!!session}),H,bot,choose,hover:()=>hover,fit:()=>({fitted,fitting:fitting&&fitting.pts.length,fitAt,topH,TW,TL,page,anchor:!!anchor,guide:guide.length})};
+if(location.hash==='#test')window.T={bestPitch,grip:()=>({grip0,teach:!!teach,lock:!!locked(),gain,padAt,padUV,sel:far.indexOf(chosen()),last:lastSpeed,rest:planStep.rest,plan:plan&&{u:plan.u,a:plan.a,v:plan.v,o:plan.o},on:[...src.values()].map(o=>!!o.grip)}),pickCup,startTeach,rows,launch,solve,flight,alive,far:()=>far,mine:()=>mine,tick,set,start,st:()=>({turn,left,throws,made,msg,sub2,over,balls:balls.length,live:!!live,session:!!session}),H,bot,choose,hover:()=>hover,fit:()=>({fitted,fitting:fitting&&fitting.pts.length,fitAt,topH,TW,TL,page,anchor:!!anchor,guide:guide.length})};
 }
 </script>
 </body>
